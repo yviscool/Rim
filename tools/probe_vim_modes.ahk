@@ -63,6 +63,9 @@ Main() {
     g_VimEngine.winName := "Typora"
     ; 四个模式函数走 helper (静态)
     src := FileRead(A_ScriptDir . "\..\Plugins\VimEditor.ahk", "UTF-8")
+    ; fresh clone 经 .gitattributes (eol=crlf) 洗出 CRLF: 多行断言里 `n 会匹配不上,
+    ; 先把换行归一 (AGENTS 错误 40). 本机 LF 工作树不带这一步也能过, CI 必挂.
+    src := StrReplace(src, "`r`n", "`n")
     Check("wire-insert", InStr(src, "VimEditor_InsertMode() {`n    VimEditor_SetMode(VimEditorPlugin.MODE_INSERT)") > 0)
     Check("wire-normal", InStr(src, "VimEditor_NormalMode() {`n    VimEditor_SetMode(VimEditorPlugin.MODE_NORMAL)") > 0)
     ; 零散装赋值残留 (helper 自身那行是 := mode, 不匹配本模式串)

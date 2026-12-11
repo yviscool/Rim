@@ -145,6 +145,15 @@ jobs:
           Invoke-WebRequest -Uri "https://github.com/AutoHotkey/AutoHotkey/releases/download/v2.0.26/AutoHotkey_2.0.26.zip" -OutFile "$env:RUNNER_TEMP\ahk.zip"
           Expand-Archive "$env:RUNNER_TEMP\ahk.zip" "$env:RUNNER_TEMP\ahk"
 
+      - name: Download Ahk2Exe (pinned)
+        run: |
+          # AutoHotkey 便携包不含编译器 (没有 Compiler\Ahk2Exe.exe), 必须单独下.
+          # 注意 Ahk2Exe 发布包里只有 Ahk2Exe.exe, 没有 *.bin base;
+          # v2 脚本的 /base 直接用 AutoHotkey64.exe.
+          Invoke-WebRequest -Uri "https://github.com/AutoHotkey/Ahk2Exe/releases/download/Ahk2Exe1.1.37.02a2/Ahk2Exe1.1.37.02a2.zip" -OutFile "$env:RUNNER_TEMP\ahk2exe.zip"
+          Expand-Archive "$env:RUNNER_TEMP\ahk2exe.zip" "$env:RUNNER_TEMP\ahk2exe" -Force
+          if (!(Test-Path "$env:RUNNER_TEMP\ahk2exe\Ahk2Exe.exe")) { throw "Ahk2Exe download failed" }
+
       - name: Stamp version
         run: |
           $sha = (git rev-parse --short HEAD)
@@ -154,8 +163,18 @@ jobs:
       - name: Compile Rim.exe (Ahk2Exe)
         run: |
           $ahk = "$env:RUNNER_TEMP\ahk"
-          & "$ahk\Compiler\Ahk2Exe.exe" /in "$PWD\Rim.ahk" /out "$PWD\Rim.exe" /icon "$PWD\Assets\Rim.ico" /base "$ahk\Compiler\Unicode 64-bit.bin"
+          # Ahk2Exe.exe 也是 GUI 子系统程序: 直接 `&` 调用不等待、拿不到退出码
+          # (同 tools/Invoke-Ahk.ps1 顶部的坑), 必须 Start-Process -Wait -PassThru.
+          # v2 脚本的 base 是 AutoHotkey64.exe, 不是 Compiler\Unicode 64-bit.bin.
+          $p = Start-Process -FilePath "$env:RUNNER_TEMP\ahk2exe\Ahk2Exe.exe" -Wait -PassThru -NoNewWindow -ArgumentList @(
+            "/in", "`"$PWD\Rim.ahk`"",
+            "/out", "`"$PWD\Rim.exe`"",
+            "/icon", "`"$PWD\Assets\Rim.ico`"",
+            "/base", "`"$ahk\AutoHotkey64.exe`""
+          )
+          if ($p.ExitCode -ne 0) { throw "Ahk2Exe exited with $($p.ExitCode)" }
           if (!(Test-Path "$PWD\Rim.exe")) { throw "compile failed: Rim.exe not produced" }
+          Write-Host "compiled Rim.exe ($((Get-Item "$PWD\Rim.exe").Length) bytes)"
 
       - name: Stage portable dir (allowlist)
         shell: pwsh

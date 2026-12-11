@@ -69,7 +69,21 @@ global g_FallbackCommands := ["function | AhkRun | ahkrun"]
 global g_RankEpoch := 0
 
 ; ---- 全量 ingestion (真 SearchFileList.txt) ----
-content := FileRead(A_ScriptDir . "\..\Conf\SearchFileList.txt", "UTF-8")
+; Conf/SearchFileList.txt 是运行时生成的 (不入库): 新克隆/CI 里不存在,
+; 直接 FileRead 会抛错并弹框 —— CI 里表现为 step 干等超时, 本地因为跑过 Rim 而看不出来.
+; 缺失时用等价合成池顶上 (覆盖"收编 → 搜索 → 缓存失效"整条链), 探针自足.
+listPath := A_ScriptDir . "\..\Conf\SearchFileList.txt"
+if (FileExist(listPath)) {
+    content := FileRead(listPath, "UTF-8")
+    FileAppend("INFO: source=real " . listPath . "`n", "*")
+} else {
+    content := "file | C:\ProbeApps\Weixin.exe`n"
+        . "file | C:\ProbeApps\WeixinUpdate.exe`n"
+        . "file | C:\ProbeApps\WeixinHelper.exe`n"
+        . "file | C:\ProbeApps\notepad.exe`n"
+        . "file | C:\ProbeApps\calc.exe`n"
+    FileAppend("INFO: source=synthetic (no " . listPath . ")`n", "*")
+}
 nIng := 0
 Loop Parse, content, "`n", "`r" {
     line := Trim(A_LoopField)
@@ -127,8 +141,13 @@ s1 := RankScoreOfElement("command | ProbeDirect")
 Ck("rank-bump", s1 > s0, s0 . "->" . s1)
 
 ; ---- 合成膨胀到 2000 行 ----
-Loop 1700 {
-    RimCommand.IngestRow("file | C:\SynthPool\app" . A_Index . ".exe")
+; 补到 2000, 而不是死补 1700 行: 起点取决于真实 SearchFileList.txt 是否存在
+; (真机上上千行 / 新克隆只有上面 5 行合成), 死补会把 pool-2000 断言写成"看环境".
+poolNeed := 2000 - RimCommand.Registry.Count
+if (poolNeed > 0) {
+    Loop poolNeed {
+        RimCommand.IngestRow("file | C:\SynthPool\app" . A_Index . ".exe")
+    }
 }
 FileAppend("INFO: pool2000 registry=" . RimCommand.Registry.Count . "`n", "*")
 Ck("pool-2000", RimCommand.Registry.Count >= 1900, String(RimCommand.Registry.Count))
