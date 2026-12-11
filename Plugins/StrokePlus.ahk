@@ -59,7 +59,7 @@ Register_GestureDefaults() {
     defaultsGesture := Map(
         "Enable", "1",
         "Trigger", "RButton",
-        "Threshold", "6",
+        "Threshold", "12",
         "Segment", "6",
         "Poll", "10",
         "CancelDelay", "1500",
@@ -83,6 +83,7 @@ Register_GestureDefaults() {
         "D", "key|^v",
         "UR", "<wm_max>",
         "DL", "<wm_min>",
+        "DL_R", "<wm_min>",
         "UL", "key|!{F4}",
         "DR", "key|^w",
         "UR_U", "<wm_max>",

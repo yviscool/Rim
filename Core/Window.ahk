@@ -139,6 +139,55 @@ class RimWindow {
         DetectHiddenWindows(prevDHW)
     }
 
+    ; 最小化窗口: 优先 WM_SYSCOMMAND + SC_MINIMIZE (与标题栏最小化按钮 / Win+下键
+    ; 同一条消息路径), 让应用自己的处理生效; 失败 (提权窗口 UIPI 拒绝) 再回落 ShowWindow.
+    ; 反面教材: Delphi/VCL (MainFormOnTaskbar=0) 的主窗体是 TApplication 的 owned window,
+    ; 没有任务栏按钮; 直接 WinMinimize(ShowWindow SW_MINIMIZE) 绕过 VCL 的 SC_MINIMIZE 处理,
+    ; 主窗体只会缩成屏幕左下角一条 160x28 的标题条 (2026-12 伽卡他卡教师端实测).
+    static Minimize(target := "A") {
+        if (IsInteger(target))
+            target := "ahk_id " . target
+        else if (target = "")
+            target := "A"
+        hwnd := 0
+        try hwnd := WinExist(target)
+        if (!hwnd)
+            return false
+        ; 第一步: 交给应用自己的最小化处理 (等同点标题栏按钮 / Win+下键)
+        ; 注意: 本构建 PostMessage() 成功时返回空串 (不是 1), 不能当成功标志; 直接调 PostMessageW.
+        posted := 0
+        try posted := DllCall("PostMessageW", "Ptr", hwnd, "UInt", 0x112, "Ptr", 0xF020, "Ptr", 0, "Int")
+        ; 投递成功不等于已执行: 自绘框架/无响应窗口可能吞掉消息, 必须看状态.
+        ; 实测 VCL 应用处理 SC_MINIMIZE 需 50~110ms (最小化动画), 轮询窗口留足 300ms;
+        ; 判早了会误落 ShowWindow 兜底, 反而制造"左下角小条".
+        if (posted && RimWindow.WaitMinimized(hwnd, 20, 15))
+            return true
+        ; 第二步 (兜底): 应用不处理或提权窗口 UIPI 拒绝时回落 ShowWindow
+        try {
+            WinMinimize("ahk_id " . hwnd)
+            return true
+        } catch {
+            return false
+        }
+    }
+
+    ; 等待窗口进入最小化态. 常规窗口看 IsIconic; VCL (MainFormOnTaskbar=0) 之类
+    ; 应用收到 SC_MINIMIZE 后是"隐藏主窗体 + 最小化 owner", 表现为 IsWindowVisible=false.
+    static WaitMinimized(hwnd, tries := 20, delay := 15) {
+        Loop tries {
+            if (RimWindow.IsMinimized(hwnd))
+                return true
+            Sleep(delay)
+        }
+        return RimWindow.IsMinimized(hwnd)
+    }
+
+    static IsMinimized(hwnd) {
+        if (DllCall("IsIconic", "Ptr", hwnd, "Int"))
+            return true
+        return !DllCall("IsWindowVisible", "Ptr", hwnd, "Int")
+    }
+
     ; 跨显示器抛掷: 将活动窗口移动至下一个物理监视器
     static MoveToNextMonitor(target := "A") {
         if (IsInteger(target))

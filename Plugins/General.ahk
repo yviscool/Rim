@@ -553,7 +553,10 @@ wm_max() {
 }
 
 wm_min() {
-    WinMinimize wm_Win()
+    spec := wm_Win()
+    if (IsSet(RimWindow) && IsObject(RimWindow))
+        return RimWindow.Minimize(spec)
+    try WinMinimize(spec)
 }
 
 wm_restore() {

@@ -43,6 +43,11 @@ Check("diagonal", GestureRecognizer.DirectionChain(MakePoints([
     [0,100],[20,79],[40,61],[60,39],[80,20],[100,0]])), "UR")
 Check("U then UR", GestureRecognizer.DirectionChain(MakePoints([
     [0,100],[1,80],[-1,60],[0,40],[0,20],[20,0],[40,-20]])), "U_UR")
+; 手写箭头↙(左下长划 + 尾部向右回勾)必须量化成 DL_R, 否则 [Gestures] 只绑 DL 时
+; 用户画出来永远无匹配 (2026-11 用户反馈)
+Check("DL with right flick", GestureRecognizer.DirectionChain(MakePoints([
+    [258,45],[230,70],[200,105],[165,145],[130,190],[100,230],[80,262],
+    [75,272],[100,266],[140,258],[196,246]])), "DL_R")
 Check("V stroke", GestureRecognizer.DirectionChain(MakePoints([
     [0,0],[20,20],[40,40],[50,50],[60,40],[80,20],[100,0]])), "DR_UR")
 Check("inverted V stroke", GestureRecognizer.DirectionChain(MakePoints([

@@ -86,7 +86,7 @@ Hold the right button and drag to draw; release to fire. **A quick click is stil
 | Gesture | Action | Gesture | Action |
 | --- | --- | --- | --- |
 | `L` / `R` | Browser back/forward | `U` / `D` | Copy/paste |
-| `UR` | Maximize | `DL` | Minimize |
+| `UR` | Maximize | `DL` / `DL_R` | Minimize |
 | `UL` | Close window (Alt+F4) | `DR` | Close tab (Ctrl+W) |
 | `U_D` | Refresh (F5) | `U_D_U` | Reload Rim |
 | `D_R` | New tab | `D_L` | Close tab |

@@ -32,6 +32,19 @@ DesktopResolve(g) {
 
 Check("desktop-max-global", DesktopResolve("UR")[1] = "<wm_max>" && DesktopResolve("UR")[2] = "全局")
 Check("desktop-min-global", DesktopResolve("DL")[1] = "<wm_min>" && DesktopResolve("DL")[2] = "全局")
+; 手写箭头↙ (DL_R) 也必须最小化: 只在 [Gestures] 绑 DL 时这一笔被判 unbound
+Check("desktop-min-flick-global", DesktopResolve("DL_R")[1] = "<wm_min>" && DesktopResolve("DL_R")[2] = "全局")
+FlickPts() {
+    out := []
+    for _, xy in [[258,45],[230,70],[200,105],[165,145],[130,190],[100,230],[80,262],[75,272],[100,266],[140,258],[196,246]]
+        out.Push({x: xy[1], y: xy[2]})
+    return out
+}
+flick := FlickPts()
+flickRes := GestureEngine.ResolveStroke(GestureRecognizer.DirectionChain(flick), flick,
+    "explorer.exe", "Progman", "Program Manager",
+    "", "SHELLDLL_DefView|Progman", "SysListView32", "FolderView")
+Check("desktop-min-flick-stroke", flickRes[1] = "<wm_min>")
 Check("desktop-altf4-global", DesktopResolve("UL")[1] = "key|!{F4}" && DesktopResolve("UL")[2] = "全局")
 Check("desktop-no-noop", !InStr(FileRead(A_ScriptDir . "\..\Conf\rim.template.ini", "UTF-8"), "[GestureApp:Desktop]"))
 

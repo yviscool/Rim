@@ -734,7 +734,12 @@ Cmd_WindowMaximize(*) {
 }
 
 Cmd_WindowMinimize(*) {
-    try WinMinimize("A")
+    try {
+        if (IsSet(RimWindow) && IsObject(RimWindow))
+            RimWindow.Minimize("A")
+        else
+            WinMinimize("A")
+    }
 }
 
 Cmd_WindowToggleTop(*) {
