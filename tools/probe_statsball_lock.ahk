@@ -9,6 +9,7 @@ T(key, *) => key
 #Include ..\Lib\EasyIni.ahk
 #Include ..\Core\Plugin.ahk
 #Include ..\Core\ConfigSchema.ahk
+#Include ..\Core\GestureIni.ahk
 #Include ..\Plugins\StatsBall.ahk
 
 Assert(cond, msg) {
@@ -53,6 +54,23 @@ Assert(g_StatsBall.lockPos = true, "apply-lock")
 g_StatsBall := ""
 pub := CfgPublish([Map("sec", "StatsBall", "key", "LockPos", "val", "1")])
 Assert(pub["ok"], "publish-noobj-safe")
+
+; ---- 右键菜单"固定位置": SetLock 必须 生效 + 落盘 + 可反向 ----
+; 落盘走临时副本, 绝不碰真实 Conf/rim.ini
+tmpIni := A_Temp . "\rim-sb-lock-" . A_TickCount . ".ini"
+FileCopy(A_ScriptDir . "\..\Conf\rim.ini", tmpIni)
+global g_ConfFile := tmpIni
+global g_StatsBall := StatsBallObj()
+g_StatsBall.lockPos := false
+g_StatsBall.SetLock(true)
+Assert(g_StatsBall.lockPos = true, "setlock-on-obj")
+Assert(IniRead(tmpIni, "StatsBall", "LockPos", "") = "1", "setlock-on-ini")
+g_StatsBall.SetLock(false)
+Assert(g_StatsBall.lockPos = false, "setlock-off-obj")
+Assert(IniRead(tmpIni, "StatsBall", "LockPos", "") = "0", "setlock-off-ini")
+g_StatsBall.SetLock(false)
+Assert(g_StatsBall.lockPos = false, "setlock-idempotent")
+try FileDelete(tmpIni)
 
 try FileDelete(A_ScriptDir . "\..\probe_statsball_lock.out.txt")
 FileAppend("probe-statsball-lock-ok`n", A_ScriptDir . "\..\probe_statsball_lock.out.txt")

@@ -275,6 +275,7 @@ class StatsBallObj {
         this.downWY := 0
         this.dragging := false
         this.downTick := 0
+        this.captured := false
         this.lastHoverTick := 0
         this.msgInstalled := false
         this.panelMsgInstalled := false
@@ -287,6 +288,7 @@ class StatsBallObj {
         this.lastSavedX := ""
         this.lastSavedY := ""
         this.timerFn := this.Tick.Bind(this)
+        this.dragFn := this.FollowCursor.Bind(this)
         this.lastSample := {cpu: 0, memPct: 0, availGB: 0, totalGB: 0, up: 0, dn: 0}
     }
 
@@ -306,7 +308,11 @@ class StatsBallObj {
         this.suppressed := false
         this.downTick := 0
         this.dragging := false
+        this.captured := false
         this.hoverBoost := false
+        try SetTimer(this.dragFn, 0)
+        catch {
+        }
         try ToolTip()
         catch {
         }
@@ -363,6 +369,15 @@ class StatsBallObj {
     PlaceWindow() {
         if (!this.g || !this.visible || this.suppressed)
             return
+        ; 已显示时走 SetWindowPos: 拖拽中每次鼠标移动都会到这儿, Gui.Show 会额外做
+        ; ShowWindow + 重设置顶 (每帧一次 z-order 变更, 视觉上会闪), 而位置变更
+        ; 本身只需要一次 SetWindowPos. 未显示时仍走 Show 完成首次呈现.
+        if (this.ballHwnd && DllCall("IsWindowVisible", "Ptr", this.ballHwnd)) {
+            DllCall("SetWindowPos", "Ptr", this.ballHwnd, "Ptr", 0
+                , "Int", this.x, "Int", this.y, "Int", 0, "Int", 0
+                , "UInt", 0x0001 | 0x0004 | 0x0010)   ; NOSIZE | NOZORDER | NOACTIVATE
+            return
+        }
         try this.g.Show("x" . this.x . " y" . this.y . " w" . this.ww . " h" . this.hh . " NoActivate")
     }
 
@@ -440,6 +455,10 @@ class StatsBallObj {
 
     Destroy(*) {
         try SetTimer(this.timerFn, 0)
+        ; 跟随定时器同样要停: 漏了它, 销毁后 15ms 定时器会一直空转
+        ; (FollowCursor 首行守卫会让它直接 return, 不报错, 所以静默泄漏)
+        try SetTimer(this.dragFn, 0)
+        this.captured := false
         this.downTick := 0
         this.dragging := false
         this.hoverBoost := false
@@ -501,6 +520,11 @@ class StatsBallObj {
     RecreateWidget() {
         this.downTick := 0
         this.dragging := false
+        this.captured := false
+        ; 跟随定时器必须一起停: 窗口拆了还留着 15ms 空转, 会一直跑到进程退出
+        try SetTimer(this.dragFn, 0)
+        catch {
+        }
         try DllCall("User32.dll\ReleaseCapture")
         catch {
         }
@@ -665,6 +689,20 @@ class StatsBallObj {
             this.dragging := false
             ; 锁定位置时不记拖拽起点位移 (downTick 照记, 供纯点击开面板用)
             this.downTick := A_TickCount
+            ; 按下即 SetCapture: 小球只有 156x40, 快速起手时光标可能在越过 6px
+            ; 门槛前就离开窗口, 之后 WM_MOUSEMOVE 全落到别的窗口 -> 拖拽"卡住不动".
+            ; 抓在自己手里后光标跑到天边也收得到 (2026-11 手感修复)
+            if (!this.lockPos && !this.captured) {
+                try {
+                    DllCall("User32.dll\SetCapture", "Ptr", this.ballHwnd)
+                    this.captured := true
+                } catch {
+                }
+            }
+            ; 跟随兜底: 15ms 轮询一次光标, 掉一条 WM_MOUSEMOVE 也不会掉帧
+            try SetTimer(this.dragFn, 15)
+            catch {
+            }
         } catch {
         }
     }
@@ -693,8 +731,9 @@ class StatsBallObj {
     }
 
     ; 按住拖拽即时跟随 (原生消息速率, 不走 1s Tick):
-    ; 首超 6px 即 SetCapture, cursor 出窗照样收得到 0x200/0x202,
-    ; 松手位置=落点, 不会再被甩在 1 秒前的路径上
+    ; 按下即 SetCapture (不等 6px 门槛, 小窗快速起手时指针早已出窗),
+    ; cursor 出窗照样收得到 0x200/0x202, 松手位置=落点,
+    ; 不会再被甩在 1 秒前的路径上
     OnMMove(wParam, lParam, msg, hwnd) {
         if (!this.visible || this.suppressed || !this.g)
             return
@@ -730,7 +769,7 @@ class StatsBallObj {
                 try ToolTip()
                 catch {
                 }
-                try DllCall("User32.dll\SetCapture", "Ptr", this.ballHwnd)
+                try SetTimer(this.dragFn, 15)
                 catch {
                 }
             }
@@ -747,10 +786,14 @@ class StatsBallObj {
         ; (按下在按钮上、松开瞬间 capture 被抢 → WM_CAPTURECHANGED 取消按压 →
         ; BN_CLICKED 永不产生; 列表是按下即选中所以不受影响 —— 配置中心全员按钮
         ; 失灵、唯独列表正常的主谋; 2026-09 实测锤实)
-        if (this.dragging) {
+        if (this.captured || this.dragging) {
             try DllCall("User32.dll\ReleaseCapture")
             catch {
             }
+            this.captured := false
+        }
+        try SetTimer(this.dragFn, 0)
+        catch {
         }
         if (!this.visible || this.suppressed || !this.g || this.downTick = 0)
             return
@@ -790,6 +833,38 @@ class StatsBallObj {
 
     BoostLater(*) {
         try this.QuickBoost()
+    }
+
+    ; 拖拽跟随兜底 (15ms): 只做"已在拖拽态"的位置跟随, 绝不碰 downTick,
+    ; 免得和 OnLUp 的点击判定抢状态 (点击=加速会因此失灵)
+    FollowCursor(*) {
+        if (!this.dragging || this.lockPos || !this.visible || this.suppressed)
+            return
+        try {
+            if (!GetKeyState("LButton", "P")) {
+                ; 这里走到 = LUp 没进来 (capture 被别家抢走/系统吞掉).
+                ; 必须自己补完 OnLUp 的收尾: 释放 capture、停表、贴边存盘;
+                ; 只置 dragging=false 会漏掉存盘 —— 用户拖到别处松手, 重启后位置回到旧的
+                this.dragging := false
+                this.downTick := 0
+                try SetTimer(this.dragFn, 0)
+                catch {
+                }
+                if (this.captured) {
+                    this.captured := false
+                    try DllCall("User32.dll\ReleaseCapture")
+                    catch {
+                    }
+                }
+                this.SnapAndSave()
+                return
+            }
+            MouseGetPos(&mx, &my)
+            this.x := this.downWX + (mx - this.downX)
+            this.y := this.downWY + (my - this.downY)
+            this.PlaceWindow()
+        } catch {
+        }
     }
 
     OnLDbl(wParam, lParam, msg, hwnd) {
@@ -866,10 +941,75 @@ class StatsBallObj {
             try mm.Add(T("statsball.menu.panel"), this.OpenPanel.Bind(this))
             try mm.Add(T("statsball.menu.boost"), this.DoBoost.Bind(this))
             try mm.Add()
+            ; 固定位置 = 不可拖拽: 打勾态与 this.lockPos 同步, 点一次即落盘
+            ; 注意: Menu.Add 第三参只认 P/Radio/Check 等选项字, 传 "Checked" 会抛 Invalid option.
+            ; 勾选态必须用 Menu.Check() 单独设置.
+            lockName := T("statsball.menu.lock")
+            try mm.Add(lockName, this.ToggleLock.Bind(this))
+            if (this.lockPos)
+                try mm.Check(lockName)
+            try mm.Add()
             try mm.Add(T("statsball.menu.hide"), this.Hide.Bind(this))
             try mm.Add(T("statsball.menu.exit"), this.Destroy.Bind(this))
             mm.Show()
         } catch {
+        }
+    }
+
+    ToggleLock(*) {
+        try this.SetLock(!this.lockPos)
+        catch {
+        }
+    }
+
+    ; 固定位置: 立即生效 + 落盘 + 广播 (配置中心勾选态同步)
+    ; 落盘走单键 upsert, 不用 g_Conf.Save() (那会重写整个 ini, 吃掉全部注释)
+    SetLock(on) {
+        on := on ? true : false
+        if (on = this.lockPos)
+            return
+        this.lockPos := on
+        this.downTick := 0
+        this.dragging := false
+        try SetTimer(this.dragFn, 0)
+        catch {
+        }
+        try DllCall("User32.dll\ReleaseCapture")
+        catch {
+        }
+        this.captured := false
+        ok := false
+        try {
+            res := CfgSet("StatsBall", "LockPos", on ? "1" : "0")
+            ok := IsObject(res) && res["ok"]
+        } catch {
+        }
+        if (ok) {
+            ; 落盘可能失败: GestureIni_Upsert 在配置事务进行中会直接返回 false (不抛错),
+            ; 写盘 IO 失败同理. 不检查返回值 = 用户以为存了, 重启后静默回退.
+            saved := false
+            try saved := GestureIni_Upsert(g_ConfFile, "StatsBall", "LockPos", on ? "1" : "0")
+            catch {
+                saved := false
+            }
+            if (!saved) {
+                ; 事务窗口很短, 稍等重试一次即可吃掉绝大多数撞车
+                try Sleep(60)
+                try saved := GestureIni_Upsert(g_ConfFile, "StatsBall", "LockPos", on ? "1" : "0")
+                catch {
+                    saved := false
+                }
+            }
+            if (!saved && this.visible) {
+                try ToolTip(T("statsball.lock_save_failed"))
+                try SetTimer(RemoveToolTip, -2500)
+            }
+        }
+        ; 上锁时立刻按记录位回位 (拖到一半上锁/被系统挪过窗都能归位)
+        if (on) {
+            try this.PlaceWindow()
+            catch {
+            }
         }
     }
 
@@ -893,6 +1033,10 @@ class StatsBallObj {
         try this.PollDrag()
         catch {
         }
+        ; 拖拽中: 只保跟随, 采样/重绘/全屏探测/面板刷新/存盘全部让路.
+        ; 这些都走 UpdateLayeredWindow 或窗口枚举, 和 15ms 跟随抢同一线程时会掉帧
+        if (this.dragging)
+            return
         ; 悬停兜底 (0x200 可能漏消息/窗口建在静止 cursor 下, 靠 Tick 进出)
         try {
             if (!this.hoverBoost && !this.dragging && this.downTick = 0 && this.HitBall()) {
@@ -914,10 +1058,6 @@ class StatsBallObj {
                 if (this.lockPos && (sx != this.x || sy != this.y)) {
                     ; 锁定时强制回位: 拖拽结算/系统/外部旁路挪窗, 下一 tick 弹回;
                     ; 未锁定走原校准 (缓存<=实时, 存盘准)
-                    ; TEMP-DIAG3: 回位即记 (定案即删, 看谁在挪窗)
-                    try FileAppend(A_Now . " SB-SNAPBACK from=" . sx . "," . sy . " to=" . this.x . "," . this.y . "`n", A_ScriptDir . "\Rim.error.log")
-                    catch {
-                    }
                     try this.PlaceWindow()
                     catch {
                     }
@@ -967,7 +1107,9 @@ class StatsBallObj {
         ; 保分层位图不因 DWM/锁屏失效而变透明空窗
         key := Integer(s.memPct) . "/" . Integer(s.cpu) . "/" . Integer(s.dn / 1024) . "/" . Integer(s.up / 1024)
         forceTick := (Mod(this.tickCount, 30) = 0)
-        if (forceTick || key != this.lastKey) {
+        ; 拖拽中不重绘: 自绘走 UpdateLayeredWindow, 和正在移动的窗口抢合成会掉帧;
+        ; 松手后下一 tick 自然补一帧 (lastKey 未更新, 必然重绘)
+        if (!this.dragging && (forceTick || key != this.lastKey)) {
             this.lastKey := key
             rendered := false
             try {
