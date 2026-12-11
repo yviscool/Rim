@@ -284,11 +284,13 @@ jobs:
         run: |
           $ver = "${{ needs.build.outputs.version }}"
           $sha = "${{ github.sha }}"
-          gh release delete dev -y --cleanup-tag 2>$null; $true | Out-Null
+          # 本 job 没有 checkout, gh 拿不到仓库上下文 (fatal: not a git repository) —— 显式指定
+          $repo = "${{ github.repository }}"
+          gh release delete dev -y --cleanup-tag --repo $repo 2>$null; $true | Out-Null
           @"
           ## Rim dev $ver (自动构建, 随 main 更新)
           Auto dev build from main. Pre-release, 不占 latest, 尝鲜用, 出问题回退正式版。
           - commit: $sha
           - built: $(Get-Date -Format "yyyy-MM-dd HH:mm") UTC
           "@ | Out-File notes.md -Encoding utf8NoBOM
-          gh release create dev --prerelease --title "Rim dev $ver" --notes-file notes.md artifacts/*
+          gh release create dev --prerelease --title "Rim dev $ver" --notes-file notes.md --repo $repo artifacts/*
