@@ -102,7 +102,8 @@ class MockPlugin extends RimPlugin {
 }
 
 regResult := RimPluginManager.Register(MockPlugin)
-Assert(regResult == true, "plugin-register-mock")
+; Register 自 2026-09 起返回 Map{ok,id,name,version,replaced,msg}, 不再是布尔
+Assert(IsObject(regResult) && regResult["ok"] == true, "plugin-register-mock")
 Assert(RimPluginManager.Get("mockfeature") != "", "plugin-get-case-insensitive")
 
 ; 3. 驱动各生命周期阶段

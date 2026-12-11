@@ -2,6 +2,11 @@
 #Warn All, Off
 
 ; === Execution - 命令执行 (从 RunZ Core/Execution.ahk 移植) ===
+; 依赖统一动作协议 (ExecuteAction → ActionParse/ActionDispatch). 这里显式 include,
+; 不靠入口的 #Include 顺序: 探针只 include Execution.ahk 时 ActionParse 会变成
+; "未赋值的全局变量", 进而被 ExecuteAction 的 try 吞成 DISPATCH_ERROR (静默不执行).
+; AHK #Include 是 include-once, 入口重复 include 无害.
+#Include ActionProtocol.ahk
 
 ; 清空输入框
 ClearInput() {

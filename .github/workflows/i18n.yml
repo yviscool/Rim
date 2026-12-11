@@ -5,6 +5,12 @@ on:
     branches: [main]
   pull_request:
 
+# Windows runner 控制台默认 cp1252: 脚本里的中文/emoji 一 print 就
+# UnicodeEncodeError('charmap'). 统一让 Python 走 UTF-8 模式.
+env:
+  PYTHONUTF8: "1"
+  PYTHONIOENCODING: "utf-8"
+
 jobs:
   audit:
     runs-on: windows-latest
@@ -34,8 +40,13 @@ jobs:
       - name: Parse smoke (all #Include must load)
         run: |
           & "$env:RUNNER_TEMP\ahk\AutoHotkey64.exe" /ErrorStdOut tools/smoke_parse.ahk
-          if ($LASTEXITCODE -ne 0) { exit 1 }
-          if ((Get-Content smoke_parse.out.txt -Raw).Trim() -ne "smoke-parse-ok") { exit 1 }
+          $rc = $LASTEXITCODE
+          $marker = ""
+          if (Test-Path smoke_parse.out.txt) { $marker = [string](Get-Content smoke_parse.out.txt -Raw) }
+          $clean = $marker.TrimStart([char]0xFEFF).Trim()
+          Write-Host "ahk-exit=$rc marker-len=$($marker.Length) marker=[$clean]"
+          if ($rc -ne 0) { exit 1 }
+          if ($clean -ne "smoke-parse-ok") { exit 1 }
       - name: Register smoke (Hybrid direct-register parity, en zero missing)
         run: |
           & "$env:RUNNER_TEMP\ahk\AutoHotkey64.exe" /ErrorStdOut tools/smoke_register.ahk

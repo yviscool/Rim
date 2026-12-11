@@ -24,6 +24,11 @@ on:
 permissions:
   contents: write
 
+# Windows runner 控制台默认 cp1252: i18n 脚本打印中文会 UnicodeEncodeError('charmap')
+env:
+  PYTHONUTF8: "1"
+  PYTHONIOENCODING: "utf-8"
+
 # dev 构建互相取消; 正式版排队 (cancel 表达式只对 dev 为真)
 concurrency:
   group: rim-release

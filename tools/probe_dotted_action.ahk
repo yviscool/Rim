@@ -43,10 +43,12 @@ Main() {
     engSrc := FileRead(A_ScriptDir . "\..\Core\Gesture\Engine.ahk", "UTF-8")
     Check("wire-engine", InStr(engSrc, "ActionCallDotted(fn)") > 0)
     iniSrc := FileRead(A_ScriptDir . "\..\Conf\rim.ini", "UTF-8")
-    Check("ini-dotted", InStr(iniSrc, "function|GestureEngine.IgnoreNext") > 0 && InStr(iniSrc, "function|GestureEngine.NoOp") > 0)
+    ; NoOp 已不在 ini (只保留 IgnoreNext 的 D_L_D/LETTER_D 绑定); 断言按现网内容来,
+    ; 别拿"曾经绑过"当契约.
+    Check("ini-dotted", InStr(iniSrc, "function|GestureEngine.IgnoreNext") > 0)
     Check("ini-no-bare", !InStr(iniSrc, "function|Gesture_IgnoreNext") && !InStr(iniSrc, "function|Gesture_NoOp"))
     tplSrc := FileRead(A_ScriptDir . "\..\Conf\rim.template.ini", "UTF-8")
-    Check("tpl-dotted", InStr(tplSrc, "function|GestureEngine.NoOp") > 0)
+    Check("tpl-dotted", InStr(tplSrc, "function|GestureEngine.IgnoreNext") > 0)
     out := A_ScriptDir . "\..\probe_dotted_action.out.txt"
     try FileDelete(out)
     catch {
