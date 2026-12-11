@@ -90,6 +90,20 @@ CfgTxn_SaveIniBody(path, setMap, validateFn := "") {
         }
         return Map("ok", false, "stage", "replace", "msg", ex.Message)
     }
+    ; 自写标记: 事务写盘同样要压住 WatchUserFileList 的"外部改动→重启"
+    ; (VimCfg_DoSave 另有显式置位, 这里做统一兜底, 谁调事务都不必自己记)
+    ; 内联判定而非调 CfgMarkSelfWritePath: 本文件可被单独 include 的探针加载,
+    ; 不能依赖 GestureIni.ahk 里的定义 (避免 "nonexistent function")
+    try {
+        global g_ConfFile, g_CfgSelfWriteTick
+        if (IsSet(g_ConfFile) && g_ConfFile != "") {
+            a := StrReplace(StrLower(path), "/", "\")
+            b := StrReplace(StrLower(g_ConfFile), "/", "\")
+            if (a = b)
+                g_CfgSelfWriteTick := A_TickCount
+        }
+    } catch {
+    }
     try {
         global g_Conf
         g_Conf.Load(path)

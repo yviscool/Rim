@@ -291,9 +291,11 @@ ChangePath(*) {
     UpdateStartupLnk(CfgGet("Config", "CreateStartupLnk", "0"), true)
 }
 
+; ---- 纯判定 Watch_NeedRestart 定义在 Core\ConfigSchema.ahk (零依赖, 可单测) ----
 WatchUserFileList(*) {
     static lastUserFileListModifyTime := ""
     static lastConfFileModifyTime := ""
+    static lastConfContent := ""
     global g_CfgSelfWriteTick
     ; 注意: FileGetTime 失败回 "" (杀软/同步盘/编辑器短暂锁文件);
     ; 空串绝不能当"变化"处理, 更不能存进 last (一次抖动会连炸两次重启,
@@ -312,19 +314,33 @@ WatchUserFileList(*) {
     }
     try {
         newConfFileModifyTime := FileGetTime(g_ConfFile)
-        if (newConfFileModifyTime != "") {
-            if (lastConfFileModifyTime != "" && lastConfFileModifyTime != newConfFileModifyTime) {
-                ; 配置中心自写且全热应用: 吃掉这次变化, 不重启 (8s 窗口, 见 VimCfg_DoSave)
-                if (IsSet(g_CfgSelfWriteTick) && g_CfgSelfWriteTick > 0 && A_TickCount - g_CfgSelfWriteTick < 8000) {
-                    g_CfgSelfWriteTick := 0
-                    lastConfFileModifyTime := newConfFileModifyTime
-                } else {
-                    RestartRim()
-                }
-            } else {
-                lastConfFileModifyTime := newConfFileModifyTime
-            }
+        if (newConfFileModifyTime = "")
+            return
+        if (lastConfFileModifyTime = "") {
+            ; 首次: 只记账, 不判定 (启动瞬间正在写配置也不能重启)
+            lastConfFileModifyTime := newConfFileModifyTime
+            try lastConfContent := FileRead(g_ConfFile, "UTF-8")
+            return
         }
+        if (newConfFileModifyTime = lastConfFileModifyTime)
+            return
+        curContent := ""
+        try curContent := FileRead(g_ConfFile, "UTF-8")
+        selfTick := 0
+        try selfTick := g_CfgSelfWriteTick
+        catch {
+        }
+        if (!Watch_NeedRestart(newConfFileModifyTime, lastConfFileModifyTime, curContent, lastConfContent, selfTick)) {
+            ; 吃掉这次变化 (自写 / 内容未变), 消费掉自写标记
+            if (selfTick > 0)
+                g_CfgSelfWriteTick := 0
+            lastConfFileModifyTime := newConfFileModifyTime
+            if (curContent != "")
+                lastConfContent := curContent
+            return
+        }
+        lastConfContent := curContent
+        RestartRim()
     }
 }
 

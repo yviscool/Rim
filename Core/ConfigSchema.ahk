@@ -124,6 +124,23 @@ CfgScope(sec, key) {
     return "restart"
 }
 
+; ---- 纯判定: 主配置 mtime 变了, 到底要不要重启 (零依赖, 可单测) ----
+; 三个"不该重启"的情形, 缺一个用户就会觉得"莫名其妙重启":
+;   1. 没变 / 时间戳读失败 (""): 不重启
+;   2. 自己刚写的 (8s 窗口): 不重启 (标记见 CfgMarkSelfWritePath / VimCfg_MarkSelfWrite)
+;   3. 内容与上次完全一样: 杀软扫描 / 同步盘 / 编辑器"空保存"都会 touch mtime,
+;      内容没变就不是外部改动, 不重启 (2026-11 加)
+Watch_NeedRestart(newMtime, lastMtime, curContent, lastContent, selfTick, now := 0) {
+    if (newMtime = "" || lastMtime = "" || newMtime = lastMtime)
+        return false
+    t := now ? now : A_TickCount
+    if (selfTick > 0 && t - selfTick < 8000)
+        return false
+    if (curContent != "" && curContent = lastContent)
+        return false
+    return true
+}
+
 ; ---- 校验: 返回 ""=通过, 否则返回人类可读错误串 ----
 CfgValidate(sec, key, val) {
     spec := CfgFind(sec, key)

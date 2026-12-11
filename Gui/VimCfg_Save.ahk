@@ -28,9 +28,32 @@ VimCfg_WriteIni(path, final) {
             throw
         }
         FileMove(tmp, path, 1)
+        ; 自写标记: 配置中心写盘同样要压住 WatchUserFileList 的"外部改动→重启".
+        ; 原先只有 DoSave 末尾 (无重启项那条分支) 才置位, 于是
+        ; "有需重启项 + 用户选稍后" 会 return 掉, tick 没设 → 3 秒后被自动重启,
+        ; 用户明明点了"否"却被重启, 配置窗 dirty 全丢. 标记贴着写盘打才没有这个洞.
+        VimCfg_MarkSelfWrite(path)
         return
     }
     VimCfg_WriteIniDirect(path, final)
+}
+
+; 主配置自写标记 (与 Core\GestureIni.ahk 的 CfgMarkSelfWritePath 同语义;
+; 本文件单独 include 的探针也能用, 故不跨文件依赖)
+VimCfg_MarkSelfWrite(path) {
+    global g_ConfFile, g_CfgSelfWriteTick
+    if (path = "" || !IsSet(g_ConfFile) || g_ConfFile = "")
+        return false
+    try {
+        a := StrReplace(StrLower(path), "/", "\")
+        b := StrReplace(StrLower(g_ConfFile), "/", "\")
+        if (a != b)
+            return false
+        g_CfgSelfWriteTick := A_TickCount
+        return true
+    } catch {
+        return false
+    }
 }
 
 VimCfg_WriteIniDirect(path, final) {
@@ -96,6 +119,8 @@ VimCfg_WriteIniDirect(path, final) {
     f := FileOpen(path, "w", "UTF-8-RAW")
     f.Write(content)
     f.Close()
+    ; 回落路径同样打自写标记, 否则写完 3 秒后被 watcher 判成外部改动 → 重启
+    VimCfg_MarkSelfWrite(path)
 }
 
 VimCfg_MarkDirty(sec, key, val := "", del := false) {

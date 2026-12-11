@@ -31,6 +31,31 @@ GestureIni_WriteText(path, text) {
         f := FileOpen(path, "w", "UTF-8-RAW")
         f.Write(text)
         f.Close()
+        ; 自写标记: 写的是主配置就压住 WatchUserFileList 的"外部改动→重启"
+        ; (没有这一步, 手势管理器/雷达勾选等任何单键写盘都会在 3s 内触发整程序重启)
+        CfgMarkSelfWritePath(path)
+        return true
+    } catch {
+        return false
+    }
+}
+
+; ---- 主配置自写标记 ----
+; WatchUserFileList (3s 轮询 rim.ini mtime) 只要发现变化就 RestartRim(),
+; 唯一豁免是 g_CfgSelfWriteTick 的 8s 窗口 (原本只有配置中心保存会设).
+; 本函数把豁免下沉到"写盘"这一层: 谁写主配置谁负责标记, 不用每个调用点记得手写.
+; 返回是否命中主配置.
+CfgMarkSelfWritePath(path) {
+    global g_ConfFile, g_CfgSelfWriteTick
+    if (path = "" || !IsSet(g_ConfFile) || g_ConfFile = "")
+        return false
+    try {
+        ; 归一: 反斜杠统一 + 小写比较 (Windows 路径大小写不敏感, 相对/绝对由调用方保证)
+        a := StrReplace(StrLower(path), "/", "\")
+        b := StrReplace(StrLower(g_ConfFile), "/", "\")
+        if (a != b)
+            return false
+        g_CfgSelfWriteTick := A_TickCount
         return true
     } catch {
         return false
