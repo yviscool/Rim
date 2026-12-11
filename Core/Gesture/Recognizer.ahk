@@ -155,6 +155,19 @@ class GestureRecognizer {
         return ""
     }
 
+    ; ---- chevron 名 -> 规范两段方向名 ----
+    ; ChevronChain 仍返回 UR_DR/UL_DL/DR_UR/DL_UR (旧配置可能已绑定), 引擎在旧名未绑定时
+    ; 回落到 U_D / D_U, 否则默认 [Gestures] 的 U_D=刷新 / D_U 永远画不出来 (2026-11 审查)
+    static ChevronCanonical(name) {
+        switch name {
+            case "UR_DR", "UL_DL":
+                return "U_D"
+            case "DR_UR", "DL_UR":
+                return "D_U"
+        }
+        return ""
+    }
+
     ; ---- 点阵 -> 方向链字符串 (如 "D_R", "U_D") ----
     static DirectionChain(pts, minSegment := 6) {
         if (!IsObject(pts) || pts.Length < 2)
@@ -202,8 +215,16 @@ class GestureRecognizer {
         direction := GestureRecognizer.Normalize(direction)
         if (direction = "" || !IsObject(pts) || pts.Length < 2)
             return 0.0
+        return GestureRecognizer.DirectionConfidenceFromChain(GestureRecognizer.DirectionChain(pts, 6), direction)
+    }
 
-        chain := GestureRecognizer.DirectionChain(pts, 6)
+    ; 同 DirectionConfidence, 但复用已算好的方向链 —— 一条轨迹要对多个名字
+    ; 打分时 (如 chevron 旧名 + 规范别名) 只做一次 RDP+离散化.
+    static DirectionConfidenceFromChain(chain, direction) {
+        direction := GestureRecognizer.Normalize(direction)
+        if (direction = "")
+            return 0.0
+
         if (chain = direction)
             return 85.0
 

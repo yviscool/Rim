@@ -43,6 +43,8 @@ CTRL+WheelUp=<SP_VolUp>
 CTRL+WheelDown=<SP_VolDown>
 ```
 
+滚轮热键只在手势会话内注册（触发键按住期间）；空闲时滚轮完全走系统原生，不经过手势引擎。注册时带通配修饰键，这是 `CTRL+` / `ALT+` / `SHIFT+` 前缀能生效的前提：裸 `WheelUp` 绑定在按住修饰键时**根本不会触发**，回调拿不到机会去读修饰键状态。未命中绑定的滚轮事件会原样回注，不会丢。
+
 手势管理器里同样可以增删改这些绑定，保存即时生效。任务栏切换、音量加减、静音对应的动作名是 `<SP_TaskNext>`、`<SP_TaskPrev>`、`<SP_VolUp>`、`<SP_VolDown>`、`<SP_Mute>`。
 
 相关 `[Gesture]` 开关：

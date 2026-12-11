@@ -43,20 +43,47 @@ class GestureHook {
             return false
         }
 
-        ; 滚轮手势绑定
-        try Hotkey("WheelUp", GestureHook.fnWheelUp, "On")
-        catch {
-        }
-        try Hotkey("WheelDown", GestureHook.fnWheelDown, "On")
-        catch {
-        }
-        try Hotkey("WheelLeft", GestureHook.fnWheelLeft, "On")
-        catch {
-        }
-        try Hotkey("WheelRight", GestureHook.fnWheelRight, "On")
-        catch {
-        }
+        ; 滚轮热键不在常驻期挂: 空闲时滚轮完全走原生 (见 ArmWheel)
+        GestureHook.DisarmWheel()
         return true
+    }
+
+    ; ---- 滚轮热键: 只在手势会话内挂上, 空闲时滚轮不经过解释器 ----
+    ; 2026-11 审查: 常驻绑定时每个滚轮格都要 WinGet* + 黑名单全表 + Send 回注,
+    ; 高分辨率滚轮/触摸板会明显发涩; 会话内才有滚轮手势语义 (需按住触发键).
+    ; 必须带 * 通配: 非通配的 WheelUp 在按住 Ctrl/Shift/Alt 时根本不触发
+    ; (实测: 只挂 WheelUp + 物理按住 Ctrl 滚轮 -> 0/3 命中; 挂 ^WheelUp -> 3/3).
+    ; 不带 * 的话 INI 里 CTRL+WheelUp/CTRL+WheelDown 这类带修饰键的条目
+    ; 永远取不到, 因为回调压根不执行, 拿不到 ActiveMods(). 带 * 后由
+    ; HandleWheel 自己算 mods 再查表, 未命中就原样回注, 语义不变.
+    static ArmWheel() {
+        try Hotkey("*WheelUp", GestureHook.fnWheelUp, "On")
+        catch {
+        }
+        try Hotkey("*WheelDown", GestureHook.fnWheelDown, "On")
+        catch {
+        }
+        try Hotkey("*WheelLeft", GestureHook.fnWheelLeft, "On")
+        catch {
+        }
+        try Hotkey("*WheelRight", GestureHook.fnWheelRight, "On")
+        catch {
+        }
+    }
+
+    static DisarmWheel() {
+        try Hotkey("*WheelUp", "Off")
+        catch {
+        }
+        try Hotkey("*WheelDown", "Off")
+        catch {
+        }
+        try Hotkey("*WheelLeft", "Off")
+        catch {
+        }
+        try Hotkey("*WheelRight", "Off")
+        catch {
+        }
     }
 
     static Unbind() {
@@ -71,6 +98,7 @@ class GestureHook {
             }
             g_Gesture["boundTrigger"] := ""
         }
+        GestureHook.DisarmWheel()
     }
 
     static ActionWin() {
@@ -102,8 +130,20 @@ class GestureHook {
     static OnDown(*) {
         global g_Gesture
         CoordMode("Mouse", "Screen")
-        if (g_Gesture["down"])
-            return
+        if (g_Gesture["down"]) {
+            ; 脏状态自愈: 上一轮 Up 丢了 (UAC 安全桌面/锁屏/远程桌面/设备断连) 时,
+            ; 物理键其实已松, 必须复位, 否则会永久吞掉右键且手势静默死亡 (2026-11 审查 P0).
+            ; 注意**不能**在这里 return —— 按下回调里 GetKeyState(trigger,"P") 恒为真,
+            ; 一旦 down 卡住就再也没机会复位, 等于把手势永久锁死; 下面所有状态都会
+            ; 被重新赋值, 直接往下走就是最稳的自愈 (2026-11 线上翻车教训)
+            try {
+                if !GetKeyState(g_Gesture["trigger"], "P") {
+                    g_Gesture["down"] := 0
+                    GestureHook.ClearStartContext()
+                }
+            } catch {
+            }
+        }
 
         trig := g_Gesture["trigger"]
         MouseGetPos(&sx, &sy)
@@ -143,15 +183,18 @@ class GestureHook {
         }
 
         ; 轮询只在按下会话内启用 (OnUp/Esc/Relay 即停, OnPoll 兼自停兜底);
-        ; 周期钳制 16-120ms: 低于 16ms 的高频空转省掉, 用户设大值予以尊重
+        ; 周期钳制 8-120ms: 低于 8ms 的高频空转省掉, 用户设大值予以尊重
+        ; (2026-11: 旧写法 >=16 才采用, 导致 Poll=10 被静默忽略回落 20ms)
         pollInterval := 20
         try {
             cfgPoll := g_Gesture["poll"] + 0
-            if (cfgPoll >= 16)
+            if (cfgPoll >= 8)
                 pollInterval := Min(cfgPoll, 120)
         } catch {
         }
         SetTimer(GestureHook_PollTimer, pollInterval)
+        ; 滚轮手势只在会话内接管 (空闲期滚轮完全原生)
+        GestureHook.ArmWheel()
         ; 右键会话内吞掉左键单击: 点一下左键即锁存音量模式 (R 仍按住时滚轮调音量),
         ; 避免这次左键点透到下层窗口. 会话结束 (R 松开) 时解绑. VolLatch=0 时不启用.
         if (g_Gesture["volLatch"])
@@ -283,6 +326,12 @@ class GestureHook {
         }
 
         pts.Push({x: mx, y: my})
+        ; 点数上限: 慢速长拖会累积上千点, 每 tick 全量 RDP 会线性变慢 (665 点已 8.6ms).
+        ; 超限时隔点抽稀 (保形), 让单 tick 成本有上界.
+        if (pts.Length > GestureMaxPoints()) {
+            g_Gesture["points"] := GestureHook.CompactPoints(pts)
+            pts := g_Gesture["points"]
+        }
         sx := g_Gesture["startX"]
         sy := g_Gesture["startY"]
         ddx := mx - sx
@@ -323,6 +372,19 @@ class GestureHook {
             GestureEngine.OSD()
     }
 
+    ; ---- 采样点抽稀 (超限时保留隔点, 首点必留) ----
+    static CompactPoints(pts) {
+        out := []
+        i := 1
+        while (i <= pts.Length) {
+            out.Push(pts[i])
+            i += 2
+        }
+        if (out.Length = 0 && pts.Length > 0)
+            out.Push(pts[1])
+        return out
+    }
+
     ; ---- 触发键松开: 结算手势、短点点击重放 ----
     static OnUp(*) {
         global g_Gesture
@@ -332,7 +394,16 @@ class GestureHook {
         }
         try {
             GestureHook.OnUpCore()
+        } catch as e {
+            ; 结算链任何异常都不得让会话卡在 down=1 (否则右键永久被吞)
+            try {
+                if (IsSet(RimTryLog))
+                    RimTryLog("GestureHook.OnUp", e, g_Gesture["gesture"])
+            } catch {
+            }
         } finally {
+            g_Gesture["down"] := 0
+            g_Gesture["gesturing"] := 0
             GestureHook.ClearStartContext()
         }
     }
@@ -534,7 +605,13 @@ class GestureHook {
         g_Gesture["points"] := []
         g_Gesture["dirs"] := []
         g_Gesture["gesture"] := ""
+        ; 解析缓存随会话一起作废 (跨会话复用会串层/串窗口)
+        g_Gesture["resolveKey"] := ""
+        g_Gesture["resolveRes"] := ""
+        g_Gesture["candidate"] := ""
+        g_Gesture["candidateList"] := []
         GestureHook.DisarmLeftSwallow()
+        GestureHook.DisarmWheel()
     }
 
     ; ---- 窗口上下文捕获 ----
@@ -594,6 +671,75 @@ class GestureHook {
         } catch {
             return 0
         }
+    }
+
+    ; ---- 提权进程判定 (TokenElevation); 失败一律按"未提权"处理, 保持原行为 ----
+    ; 单槽缓存: 手势/滚轮高频调用, 同一 hwnd 不重复开进程
+    ; 2026-11 修正: 信息类必须用 20=TokenElevation (返回 TOKEN_ELEVATION.TokenIsElevated 布尔),
+    ; 之前误用 18=TokenElevationType (返回 1/2/3 枚举), NumGet 恒非 0 -> 判定恒真,
+    ; 叠加本机 EnableLUA=0 全员 High 完整性, 结果是每个右键都被判成提权而旁路, 手势全灭.
+    static _elevHwnd := 0
+    static _elevRes := false
+    static IsElevatedTarget(hwnd) {
+        if (!hwnd)
+            return false
+        if (hwnd = GestureHook._elevHwnd)
+            return GestureHook._elevRes
+        res := false
+        try {
+            pid := 0
+            DllCall("GetWindowThreadProcessId", "Ptr", hwnd, "UInt*", &pid)
+            if (pid) {
+                hProc := DllCall("OpenProcess", "UInt", 0x1000, "Int", 0, "UInt", pid, "Ptr")
+                if (hProc) {
+                    hTok := 0
+                    if DllCall("advapi32\OpenProcessToken", "Ptr", hProc, "UInt", 0x0008, "Ptr*", &hTok) {
+                        buf := Buffer(4, 0)
+                        retLen := 0
+                        if DllCall("advapi32\GetTokenInformation", "Ptr", hTok, "Int", 20
+                            , "Ptr", buf, "UInt", 4, "UInt*", &retLen)
+                            res := NumGet(buf, 0, "UInt") ? true : false
+                        DllCall("CloseHandle", "Ptr", hTok)
+                    }
+                    DllCall("CloseHandle", "Ptr", hProc)
+                }
+            }
+        } catch {
+            res := false
+        }
+        GestureHook._elevHwnd := hwnd
+        GestureHook._elevRes := res
+        return res
+    }
+
+    ; 自身是否提权 (只算一次). UIPI 只拦"低 -> 高", 所以只有
+    ; 目标提权而自己没提权时才需要旁路; 两边都提权时 Send 照样能投递.
+    static _selfElev := -1
+    static SelfElevated() {
+        if (GestureHook._selfElev >= 0)
+            return GestureHook._selfElev = 1
+        res := 0
+        try {
+            hProc := DllCall("GetCurrentProcess", "Ptr")
+            hTok := 0
+            if DllCall("advapi32\OpenProcessToken", "Ptr", hProc, "UInt", 0x0008, "Ptr*", &hTok) {
+                buf := Buffer(4, 0)
+                retLen := 0
+                if DllCall("advapi32\GetTokenInformation", "Ptr", hTok, "Int", 20
+                    , "Ptr", buf, "UInt", 4, "UInt*", &retLen)
+                    res := NumGet(buf, 0, "UInt") ? 1 : 0
+                DllCall("CloseHandle", "Ptr", hTok)
+            }
+        } catch {
+            res := 0
+        }
+        GestureHook._selfElev := res
+        return res = 1
+    }
+
+    ; 是否需要因提权而旁路: 只有"目标提权 + 自己没提权"才丢 Send
+    static NeedsElevBypass(hwnd) {
+        return GestureHook.IsElevatedTarget(hwnd) && !GestureHook.SelfElevated()
     }
 
     static WindowClass(hwnd) {
@@ -656,6 +802,12 @@ class GestureHook {
             try title := WinGetTitle("A")
         }
         if (GestureEngine.IsBlacklisted(exe, cls, title))
+            return true
+        ; 提权窗口: 物理键已被热键吞掉, 而 Send 受 UIPI 限制发不进去 -> 必然丢右键.
+        ; 这类窗口直接旁路, 保住原生行为 (手势在提权窗口不可用, 但右键可用)
+        ; 只有"目标提权 + 自己没提权"才丢; 自己已提权时 Send 能投递, 不能旁路,
+        ; 否则 UAC 关闭的机器上全员 High, 等于把手势全关了 (2026-11 踩过)
+        if (IsObject(ctx) && GestureHook.NeedsElevBypass(ctx.hitHwnd))
             return true
         if (g_Gesture["onlyDefined"]) {
             app := GestureEngine.MatchApp(exe, cls, title, ownerCls, ctrlCls, ctrlTitle)

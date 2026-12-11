@@ -165,6 +165,26 @@ class GestureEngine {
         return [decision.selected.action, decision.selected.layer]
     }
 
+    ; ---- 带缓存的解析 (轮询路径专用: 手势串与上下文没变就不重算) ----
+    ; OSD 与 PollComboArm 每个 tick 都要结果, 但结果只取决于手势串+起点上下文;
+    ; 模板分数会随形状微动变化, 所以抬手结算仍走 ResolveStroke 全量精算.
+    ; 2026-11 审查: 未缓存时单 tick 两次全量模板匹配 ≈24ms, 远超 20ms 轮询周期
+    static ResolveStrokeCached(gestureStr, pts, exe, cls, title, mods := "", ownerCls := "", ctrlCls := "", ctrlTitle := "") {
+        global g_Gesture
+        key := gestureStr . "|" . mods . "|" . exe . "|" . cls . "|" . title . "|"
+            . ownerCls . "|" . ctrlCls . "|" . ctrlTitle
+        try {
+            if (g_Gesture["resolveKey"] = key && IsObject(g_Gesture["resolveRes"]))
+                return g_Gesture["resolveRes"]
+        }
+        res := GestureEngine.ResolveStroke(gestureStr, pts, exe, cls, title, mods, ownerCls, ctrlCls, ctrlTitle)
+        try {
+            g_Gesture["resolveKey"] := key
+            g_Gesture["resolveRes"] := res
+        }
+        return res
+    }
+
     ; ---- 候选收集: 方向量化 + 模板识别 ----
     static CollectCandidates(direction, pts) {
         global g_GestureDefs, g_TplThreshold, g_Gesture
@@ -184,11 +204,23 @@ class GestureEngine {
                     }
                 }
             }
-            if (isDefined) {
-                def := g_GestureDefs.Has(normDir) ? g_GestureDefs[normDir] : {method: "auto"}
-                if (def.method = "direction" || def.method = "auto") {
-                    dirScore := GestureRecognizer.DirectionConfidence(pts, normDir)
-                    out.Push({name: normDir, method: "direction", score: dirScore, sample: 0})
+            ; chevron 别名: 旧名 (UR_DR/UL_DL/DR_UR/DL_UR) 未绑定时回落到规范两段名 U_D/D_U.
+            ; 旧名一旦被绑定就优先走旧名, 不产生同分双候选 (避免 margin 判歧义)
+            alias := GestureRecognizer.ChevronCanonical(normDir)
+            aliasUsable := (alias != "" && !isDefined && IsSet(g_GestureDefs) && g_GestureDefs.Has(alias))
+            if (isDefined || aliasUsable) {
+                ; 方向链只算一次: 旧名与规范别名打分用的是同一条链 (同一个 normDir),
+                ; 分开算会让 chevron 手势多付一次 RDP+离散化 (~15ms, 一个计时器量子).
+                chain := GestureRecognizer.DirectionChain(pts, 6)
+                score := GestureRecognizer.DirectionConfidenceFromChain(chain, normDir)
+                if (isDefined) {
+                    def := g_GestureDefs.Has(normDir) ? g_GestureDefs[normDir] : {method: "auto"}
+                    if (def.method = "direction" || def.method = "auto")
+                        out.Push({name: normDir, method: "direction", score: score, sample: 0})
+                } else {
+                    aliasDef := g_GestureDefs[alias]
+                    if ((aliasDef.method = "direction" || aliasDef.method = "auto") && score > 0)
+                        out.Push({name: alias, method: "direction", score: score, sample: 0})
                 }
             }
         }
@@ -286,7 +318,10 @@ class GestureEngine {
             if (g_Gesture.Has("tplThreshold") && g_Gesture["tplThreshold"] > 0)
                 minThresh := g_Gesture["tplThreshold"]
         }
-        if (best.score < minThresh)
+        ; 阈值分通道: TemplateThreshold 只约束形状模板; 方向通道是精确串匹配, 其 85/80/68 分
+        ; 不是相似度, 共用门槛会让 >85 的形状阈值静默废掉全部方向手势 (2026-11 审查)
+        reqThresh := (best.method = "template") ? minThresh : GestureDirMinScore()
+        if (best.score < reqThresh)
             return {selected: "", candidates: ordered, reason: "below_threshold"}
 
         minMargin := 6.0
@@ -435,6 +470,14 @@ class GestureEngine {
 
         held := false
         try held := GetKeyState(g_Gesture["trigger"], "P")
+
+        ; 纯原生滚动快路: 触发键没按住、无组合技、无会话 -> 立刻回注, 不做任何
+        ; WinGet*/黑名单查询 (滚轮密集时那是每格 3 次系统调用 + 全表遍历)
+        if (!held && !g_Gesture["down"] && !GestureEngine.ComboActive()) {
+            try Send("{" . which . "}")
+            return
+        }
+
         leftHeld := false
         try leftHeld := GetKeyState("LButton", "P")
 
@@ -553,7 +596,7 @@ class GestureEngine {
             ctrlTitle := IsObject(ctx) ? ctx.ctrlTitle : ""
             mods := g_Gesture.Has("downMods") ? g_Gesture["downMods"] : ""
 
-            res := GestureEngine.ResolveStroke(g, g_Gesture["points"], exe, cls, title, mods, ownerCls, ctrlCls, ctrlTitle)
+            res := GestureEngine.ResolveStrokeCached(g, g_Gesture["points"], exe, cls, title, mods, ownerCls, ctrlCls, ctrlTitle)
             if (res[1] != "") {
                 actStr := Type(res[1]) = "String" ? res[1] : "Function"
                 txt .= "`n" . T("gesture.osd_action", actStr, res[2])
@@ -599,7 +642,7 @@ class GestureEngine {
             ctrlTitle := IsObject(ctx) ? ctx.ctrlTitle : ""
             mods := g_Gesture.Has("downMods") ? g_Gesture["downMods"] : ""
 
-            res := GestureEngine.ResolveStroke(g, g_Gesture["points"], exe, cls, title, mods, ownerCls, ctrlCls, ctrlTitle)
+            res := GestureEngine.ResolveStrokeCached(g, g_Gesture["points"], exe, cls, title, mods, ownerCls, ctrlCls, ctrlTitle)
             if (res[1] != "" && Type(res[1]) = "String" && SubStr(Trim(res[1]), 1, 6) = "combo|")
                 GestureEngine.ComboArm(res[1])
             else if (g_Gesture["comboUntil"] > 0) {
@@ -638,6 +681,18 @@ class GestureEngine {
         for _, pat in g_GestureBlacklist {
             if (pat = "" || GestureEngine.BlOff(pat))
                 continue
+            ; 含 * ? 视为通配 (exe/类名/标题整串匹配), 否则走原语义:
+            ; exe/类名精确等值 (不分大小写) + 标题包含 (不分大小写)
+            if (InStr(pat, "*") || InStr(pat, "?")) {
+                rx := GestureEngine.GlobToRegex(pat)
+                if (exe != "" && RegExMatch(exe, rx))
+                    return true
+                if (cls != "" && RegExMatch(cls, rx))
+                    return true
+                if (title != "" && RegExMatch(title, rx))
+                    return true
+                continue
+            }
             if (exe != "" && StrLower(exe) = StrLower(pat))
                 return true
             if (cls != "" && StrLower(cls) = StrLower(pat))
@@ -646,6 +701,28 @@ class GestureEngine {
                 return true
         }
         return false
+    }
+
+    ; ---- 通配转正则 (只认 * ?; 其余字符全转义), 结果按模式串缓存 ----
+    static GlobCache := Map()
+    static GlobToRegex(pat) {
+        if (GestureEngine.GlobCache.Has(pat))
+            return GestureEngine.GlobCache[pat]
+        rx := ""
+        Loop Parse, pat {
+            c := A_LoopField
+            if (c = "*")
+                rx .= ".*"
+            else if (c = "?")
+                rx .= "."
+            else if InStr("\.^$|()[]{}+-", c)
+                rx .= "\" . c
+            else
+                rx .= c
+        }
+        rx := "i)^" . rx . "$"
+        GestureEngine.GlobCache[pat] := rx
+        return rx
     }
 
     static MatchApp(exe, cls, title := "", ownerCls := "", ctrlCls := "", ctrlTitle := "") {
@@ -709,7 +786,14 @@ class GestureEngine {
         if (value = "")
             return false
         for _, pat in StrSplit(patterns, "|") {
-            if (Trim(pat) != "" && StrLower(value) = StrLower(Trim(pat)))
+            pat := Trim(pat)
+            if (pat = "")
+                continue
+            ; 含 * ? 走通配 (如 chrome* / *64.exe), 其余仍按精确等值 (不分大小写)
+            if (InStr(pat, "*") || InStr(pat, "?")) {
+                if RegExMatch(value, GestureEngine.GlobToRegex(pat))
+                    return true
+            } else if (StrLower(value) = StrLower(pat))
                 return true
         }
         return false

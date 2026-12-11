@@ -43,6 +43,8 @@ CTRL+WheelUp=<SP_VolUp>
 CTRL+WheelDown=<SP_VolDown>
 ```
 
+Wheel hotkeys are only registered while a gesture session is active (trigger held); while idle, scrolling bypasses the gesture engine entirely and stays native. They are registered with a wildcard modifier, which is what makes the `CTRL+` / `ALT+` / `SHIFT+` prefixes reachable at all: a plain `WheelUp` binding does **not** fire while a modifier key is held down, so the callback would never get a chance to read the modifier state. Unmatched wheel events are replayed unchanged, so nothing is lost.
+
 The Gesture Manager edits the same bindings and applies them live. Action names: `<SP_TaskNext>`, `<SP_TaskPrev>`, `<SP_VolUp>`, `<SP_VolDown>`, `<SP_Mute>`.
 
 Related `[Gesture]` switches:

@@ -128,7 +128,7 @@ ShowGestureManager(*) {
     mg.Add("Text", "x+6 w470", T("gesture.set_trailw_hint"))
 
     mg.Add("Text", "xs y+6 w110", T("gesture.set_poll"))
-    cfgPoll := mg.Add("Slider", "x+6 w150 Range5-50", 10)
+    cfgPoll := mg.Add("Slider", "x+6 w150 Range8-50", 10)
     cfgPollTx := mg.Add("Text", "x+6 w30", "10")
     cfgPoll.OnEvent("Change", (*) => GestureCfg_ShowVal("Poll"))
     mg.Add("Text", "x+6 w470", T("gesture.set_poll_hint"))
@@ -991,7 +991,7 @@ GestureCfg_OnSave(*) {
             , "CancelDelay", "" . Min(10000, Max(0, c["cancelDelay"].Value + 0))
             , "TemplateThreshold", "" . c["tplTh"].Value
             , "TrailWidth", "" . c["trailW"].Value
-            , "Poll", "" . Min(50, Max(5, c["poll"].Value + 0))
+            , "Poll", "" . Min(50, Max(8, c["poll"].Value + 0))
             , "TrailColor", tc
             , "VolLatch", c["vol"].Value ? "1" : "0"
             , "IgnoreKey", Trim(c["ignoreKey"].Text)

@@ -13,9 +13,10 @@ global g_Gesture := Map(
     "enable", 0,
     "trigger", "RButton",
     "boundTrigger", "",
-    "threshold", 6,
+    ; 起手阈值: 低于此位移视为普通点击 (2026-11 审查: 6px 会让右键手抖变手势, 提到 12)
+    "threshold", 12,
     "segment", 6,
-    ; 轮询默认 20ms (16-30ms 档; 按下才起 timer, 松开即停, 详见 Hook.ahk)
+    ; 轮询默认 20ms (8-30ms 档; 按下才起 timer, 松开即停, 详见 Hook.ahk)
     "poll", 20,
     "cancelDelay", 1500,
     "showOSD", 1,
@@ -54,10 +55,19 @@ global g_Gesture := Map(
     "volUsed", 0,
     "candidate", "",
     "candidateList", [],
+    ; 轮询路径解析缓存 (链+上下文未变就复用, 见 Engine.ResolveStrokeCached)
+    "resolveKey", "",
+    "resolveRes", "",
     ; 显式状态机 (Stage1): idle → pending(按下) → capturing(超阈值位移) → resolving/matched/cancelled/combo/recording;
     ; 只做观测 (tryMode 提示 + 探针断言), 不参与分支逻辑, 新分支禁另起状态名
     "phase", "idle"
 )
+
+; 单次手势采样点数上限: 超过则隔点抽稀 (保形, 半化 RDP 成本). 4px 步长下 600 点≈2400px 行程
+GestureMaxPoints() => 600
+; 方向通道门槛: 85=精确链 / 80=等长匹配 / 68=包含关系. 68 必须低于此值 (包含关系不自动触发).
+; 与 TemplateThreshold 解耦: 形状阈值只约束模板, 否则 >85 会把方向手势一并废掉 (2026-11 审查)
+GestureDirMinScore() => 70
 
 global g_GestureMap := Map()       ; 全局层: 手势串 -> 动作串
 global g_GestureApps := []         ; 应用层: [{name, exe, cls, map}]
