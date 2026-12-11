@@ -775,3 +775,150 @@ if (menuOpen && g_TCLastCmd != 572)
 ; ✅ 收集循环里先排除：`if (k[1] != "<Pass>" && k[1] != "<>")` 再查注册表；
 ;   新增引擎内置动作时同步更新此白名单
 ```
+
+### 错误 43：裸 `WheelUp` 热键在按住 Ctrl/Shift/Alt 时根本不触发 —— 通配 `*` 才拿得到修饰键
+
+```ahk
+; ❌ 实测翻车 (2026-11 审查: INI 里 CTRL+WheelUp=<SP_VolUp> 永远取不到)：
+;   Hotkey("WheelUp", cb, "On") 注册的是"无修饰键"热键。物理按住 Ctrl 再滚轮时
+;   它 0/3 命中，回调压根不执行 —— 于是 HandleWheel 里的 ActiveMods() 永远拿不到
+;   CTRL+，ResolveFor(which, ..., mods) 拼出的 "CTRL+WheelUp" 一次也没被查过。
+;   换成 Hotkey("^WheelUp", ...) 则 3/3 命中。两种写法都合法，语义完全不同。
+; ✅ 要"自己读修饰键再查表"的必须用通配：Hotkey("*WheelUp", ...)，
+;   实测 Ctrl 按下时 3/3 命中且 ActiveMods()="CTRL+"；未命中的事件照旧 Send 回注，
+;   且 AHK 不会让自己的 Send 再次触发自己的热键 (SendLevel 默认 0 = 同层，不重入)
+; ✅ 附带教训: 用 AHK 脚本互相发 SendInput 测热键是**假阴性** ——
+;   同层 SendLevel 会被对端 hook 吞掉，看起来像"热键没触发"。跨进程验证热键
+;   必须用非 AHK 的注入源 (keybd_event/mouse_event)，或用 #InputLevel/SendLevel 抬层级
+```
+
+### 错误 44：`Hotkey()` 的字符串不认 `CTRL+`/`Ctrl+` 这类名字前缀 —— 鼠标键只能写符号
+
+```ahk
+; ❌ 实测: Hotkey("CTRL+WheelUp", cb, "On") 抛 "Invalid hotkey."，
+;   "Ctrl+WheelUp" 同样抛；而 "^WheelUp" / "*WheelUp" / "WheelUp" 全部正常。
+;   键盘键的 "Ctrl+a" 形态是给 #HotIf / 文档看的，鼠标滚轮键只走符号前缀
+; ✅ 修饰键符号: ^ Ctrl / + Shift / ! Alt / # Win；再叠 * 通配 / ~ 不吞 / $ 强制钩子
+; ✅ 注册失败要 try/catch 兜住并落日志，否则热键静默失效，功能"看起来配好了却不生效"
+```
+
+### 错误 45：`Menu.Add()` 第三参传 `"Checked"` 抛 `Invalid option.` —— 勾选态只能用 `Menu.Check()`
+
+```ahk
+; ❌ 实测翻车 (StatsBall 右键菜单"固定位置"打勾态)：
+mm.Add("lock", cb, this.lockPos ? "Checked" : "")   ; → Error: Invalid option.
+;   Menu.Add 的 Options 只认 P<n> / Radio / Check / 空串等"选项字"，
+;   没有 Checked 这个词；而 try 一兜就静默丢失整条菜单项 (用户只看到菜单少一行)
+; ✅ 两步走：先 Add，再按状态 Check
+mm.Add("lock", cb)
+if (this.lockPos)
+    mm.Check("lock")
+; ✅ 勾选态没有 getter，验证要靠 Win32 GetMenuState(hMenu, pos, MF_BYPOSITION=0x400)，
+;   返回值 & MF_CHECKED(0x8) 才是真相 (探针实测 pos3=1 / 其他 0)
+```
+
+### 错误 46：拖小窗口不要等"越过拖动门槛"才 `SetCapture`，且移动必须用 `SetWindowPos` 而非 `WinMove`
+
+```ahk
+; ❌ 实测翻车 (三段式雷达 156x40 拖拽"卡住不动"、"跟不上光标")：
+;   原逻辑在 WM_MOUSEMOVE 里判断位移 > 6px 才 SetCapture。小球太小，快速起手时
+;   光标在越过门槛前就出了窗口，之后所有 WM_MOUSEMOVE 都投给别的窗口 ——
+;   拖拽永久停在原地，只有慢速起手才"偶尔能用"
+; ✅ WM_LBUTTONUP/WM_CAPTURECHANGED 里 ReleaseCapture；捕获丢了要有 15ms 轮询兜底
+;   (GetKeyState("LButton","P") 已松 → 复位 dragging)，否则 dragging 会永久卡真
+; ✅ 移动用 SetWindowPos(hwnd, 0, x, y, 0, 0, SWP_NOSIZE|SWP_NOZORDER|SWP_NOACTIVATE)，
+;   别用 Gui.Show 每帧重设 (会多一次 ShowWindow + z-order 变更，视觉闪)，
+;   更别用 WinMove —— 实测 200 次：SetWindowPos 15ms / Gui.Show 32ms / WinMove 21985ms (110ms/次)
+; ✅ 拖拽期间主 Tick 要提前 return：采样、UpdateLayeredWindow 重绘、窗口枚举全让路，
+;   否则和跟随定时器抢同一线程，掉帧到手感发涩
+```
+
+### 错误 47：任何绕过配置中心的写盘都会在 3 秒内把 Rim 整个重启 —— 写盘处必须打自写标记
+
+```ahk
+; ❌ 实测翻车 (2026-11 用户报"勾上固定位置 Rim 就重启了")：
+;   Rim.ahk:452 有 SetTimer(WatchUserFileList, 3000)，它比对 g_ConfFile 的
+;   FileGetTime：只要 mtime 变了、且不在 g_CfgSelfWriteTick 的 8s 窗口内，
+;   就判定"用户从外部改了配置"→ RestartRim()。
+;   而这个 8s 豁免原本只有配置中心保存 (VimCfg_Save.ahk:441) 会设 ——
+;   任何单键写盘 (GestureIni_Upsert / GestureIni_Delete / 手势管理器增删改)
+;   都会命中重启分支：用户只勾了一个开关，整个程序重启，配置窗 dirty 全丢。
+; ✅ 豁免下沉到写盘原语：GestureIni_WriteText 成功后调 CfgMarkSelfWritePath(path)，
+;   path 归一 (小写 + 反斜杠) 后等于 g_ConfFile 才置 g_CfgSelfWriteTick := A_TickCount。
+;   这样 upsert / delete / verified / 整文件重写 全部覆盖，调用点不用各自记得手写。
+; ✅ 事务写 (CfgTxn_SaveIniBody 的 FileMove(tmp, path)) 也要补一次兜底标记：
+;   VimCfg_DoSave 的显式置位在写盘之后、且只覆盖它自己那条路径。
+; ✅ 反向教训: 8s 窗口是"消费即清零"的，一次操作若有两次 mtime 变化
+;   (如先事务写再整盘 Save)，第二次就没豁免了 —— 所以标记要贴着"每次写盘"打，不能只打一次
+; ✅ 回归锁: tools/probe_conf_selfwrite.ahk (14 条) 覆盖 主配置命中/非主配置不误标/
+;   大小写与斜杠归一/空路径安全/delete 与整文件重写/g_ConfFile 未定义时不误标/
+;   端到端复刻 watcher 判定 (含反证: 无标记时确实会重启)
+```
+
+### 错误 48：配置中心"选了稍后重启"仍被自动重启 / 什么都没改也重启
+
+```ahk
+; ❌ 两处独立翻车 (2026-11 审计):
+;   (1) VimCfg_DoSaveBody 里 needRestart 分支先 return, g_CfgSelfWriteTick 只在
+;       "无重启项"那条分支末尾才设 → 用户点"否(稍后)" → 写盘已发生但无豁免
+;       → 3 秒后 WatchUserFileList 自动重启, 配置窗 dirty 全丢。
+;       修: 标记贴着写盘打 (VimCfg_WriteIni 的 FileMove 之后 + WriteIniDirect 的 FileClose 之后)。
+;   (2) 杀软扫描 / 同步盘 / 编辑器"空保存"都会 touch mtime 而内容不变
+;       → 被判成"外部改动"重启。修: 判定里加内容比对。
+; ✅ 判定抽成纯函数 Core\ConfigSchema.ahk 的 Watch_NeedRestart(newMtime, lastMtime,
+;   curContent, lastContent, selfTick, now)，三条豁免: 时间戳无效 / 自写 8s 窗口 / 内容未变。
+;   抽出来的意义是能单测 —— 否则这段逻辑只能靠"手动点一下看它重不重启"。
+; ✅ 回归锁: tools/probe_watch_restart.ahk (10 条), 含"读不到内容时仍按 mtime 重启"
+;   (不能因为 FileRead 失败就放过真改动)
+```
+
+### 错误 49：`g_ConfFile` 的写入路径不止一条 —— 漏一条就多一处莫名重启
+
+```ahk
+; 审计结论 (写主配置的 5 条路径, 每条都必须打自写标记):
+;   Core\GestureIni.ahk  GestureIni_WriteText        (upsert/delete/verified/整盘重写都走它)
+;   Core\ConfigTxn.ahk   CfgTxn_SaveIniBody          (FileMove(tmp,path) 之后)
+;   Gui\VimCfg_Save.ahk  VimCfg_WriteIni             (配置中心主路径)
+;   Gui\VimCfg_Save.ahk  VimCfg_WriteIniDirect       (无 ConfigTxn 时的回落)
+; 不是"写主配置"、无需标记的: GesturePkg_Export(导出包) / VimCfg_ProfileSave(存配置集)
+;   / VimCfg_LogHistory / Rim.error.log / g_AutoConf.Save() (另一个文件)
+; 主动重启且已弹框确认的 (属设计): VimCfg_ProfileApply(应用配置集) / VimCfg_BackupRestore(还原备份)
+; ✅ 加新写盘路径时, 先问自己: 这个 path 会是 g_ConfFile 吗? 会就必须调 CfgMarkSelfWritePath
+; ✅ tools/probe_schema_gap.ahk 可列出"代码在用但 schema 未声明"的键 (CfgScope 对它们
+;   一律返回 restart): 目前 8 个, 多为配置中心专用页 (TC 路径/TCINI/OpenFileDialog*) 与
+;   Gesture/TemplateThreshold —— 走 restart 属设计, 但新键漏声明会变成"改一下就要重启"
+```
+
+### 错误 50：定时器只停主定时器、忘了辅助定时器 —— 静默空转到进程退出
+
+```ahk
+; ❌ 实测 (StatsBall 15ms 跟随定时器 dragFn):
+;   Destroy() 只 SetTimer(timerFn,0), RecreateWidget() 一个都没停。
+;   FollowCursor 首行守卫 (if !dragging return) 让空转完全静默: 不报错、不占 CPU 可观,
+;   但定时器永不释放, 直到进程退出。这类泄漏只能靠"每个 SetTimer 找配对的清零"审出来。
+; ✅ 规则: 一个类里每新增一个 SetTimer 句柄, 就要在 Hide / Destroy / 重建 / 状态退出
+;   四处都加清零; 用 this.xxxFn := fn.Bind(this) 存句柄, 别用匿名闭包 (没法停)
+; ✅ 同一坑的另一面: 异常退出路径 (capture 被别家抢走 → WM_LBUTTONUP 收不到) 里
+;   自愈分支必须把 OnLUp 的收尾做全 —— 只置 dragging=false 会漏掉 SnapAndSave,
+;   用户拖到别处松手, 位置不存盘, 重启回到旧位置
+```
+
+### 错误 51：`WinMinimize`(ShowWindow SW_MINIMIZE) 绕过应用的 SC_MINIMIZE —— Delphi/VCL 窗口缩成左下角小条
+
+```ahk
+; ❌ 实测翻车 (2026-12 伽卡他卡电子教室教师端 17.8, 手势最小化后左下角一条 160x28):
+;   该程序 MainFormOnTaskbar=0: 主窗体 TfrmMain 是 TApplication 窗口 (0x130148) 的
+;   owned window, 没有任务栏按钮。WinMinimize 走 ShowWindow(SW_MINIMIZE),
+;   主窗直接置 iconic 且保持可见, Windows 只能把它画成屏幕左下角小条;
+;   应用自己的 SC_MINIMIZE 处理 (隐藏主窗 + 最小化 TApplication) 完全没跑到。
+; ✅ 最小化统一走 Core/Window.ahk 的 RimWindow.Minimize(): 先 PostMessageW(0x112, 0xF020)
+;   (标题栏按钮 / Win+下键是同一条消息路径), 应用不处理 (自绘框架/无响应) 或
+;   提权 UIPI 拒绝时才回落 WinMinimize。wm_min() / Cmd_WindowMinimize 都已切过去。
+; ✅ 投递成功 ≠ 已执行: 必须轮询状态 (IsIconic || !IsWindowVisible) 再决定兜底。
+;   实测 VCL 处理 SC_MINIMIZE 要 50~110ms, 判早了 (<=120ms) 会误落 ShowWindow 兜底,
+;   反而主动制造小条; 生产里留 300ms (20x15ms) 窗口。
+; ✅ 顺带: 本构建 PostMessage() 成功时返回空串 (Type=String, val=""), 不是 1;
+;   "if PostMessage(...)" 恒假 → 直接掉兜底。要成功标志就 DllCall("PostMessageW", ...)。
+; ✅ 锁死探针: tools/probe_wm_min.ahk (走消息/老路径不发消息/字符串目标/幂等/
+;   吞消息窗口必须兜底成功)
+```
