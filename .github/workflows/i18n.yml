@@ -11,6 +11,10 @@ env:
   PYTHONUTF8: "1"
   PYTHONIOENCODING: "utf-8"
 
+# 注意: AutoHotkey64.exe 是 GUI 子系统程序, PowerShell 里 `& exe args` 不等待、
+# 不设 $LASTEXITCODE (空串), 所有 `if ($LASTEXITCODE -ne 0)` 会恒真 ——
+# 所以下面一律 dot-source tools/Invoke-Ahk.ps1 后用 Invoke-Ahk 调用.
+
 jobs:
   audit:
     runs-on: windows-latest
@@ -39,44 +43,51 @@ jobs:
           Expand-Archive "$env:RUNNER_TEMP\ahk.zip" "$env:RUNNER_TEMP\ahk"
       - name: Parse smoke (all #Include must load)
         run: |
-          & "$env:RUNNER_TEMP\ahk\AutoHotkey64.exe" /ErrorStdOut tools/smoke_parse.ahk
+          . ./tools/Invoke-Ahk.ps1
+          # marker 是 FileAppend 追加写的: 先删, 免得旧内容掩盖本次失败
+          Remove-Item smoke_parse.out.txt -ErrorAction SilentlyContinue
+          Invoke-Ahk tools/smoke_parse.ahk
           $rc = $LASTEXITCODE
-          $marker = ""
-          if (Test-Path smoke_parse.out.txt) { $marker = [string](Get-Content smoke_parse.out.txt -Raw) }
-          $clean = $marker.TrimStart([char]0xFEFF).Trim()
-          Write-Host "ahk-exit=$rc marker-len=$($marker.Length) marker=[$clean]"
+          $clean = Get-AhkMarker smoke_parse.out.txt
+          Write-Host "ahk-exit=$rc marker=[$clean]"
           if ($rc -ne 0) { exit 1 }
           if ($clean -ne "smoke-parse-ok") { exit 1 }
       - name: Register smoke (Hybrid direct-register parity, en zero missing)
         run: |
-          & "$env:RUNNER_TEMP\ahk\AutoHotkey64.exe" /ErrorStdOut tools/smoke_register.ahk
+          . ./tools/Invoke-Ahk.ps1
+          Invoke-Ahk tools/smoke_register.ahk
           if ($LASTEXITCODE -ne 0) { exit 1 }
           python -c "import sys,re; rows=open('smoke_register.out.txt',encoding='utf-8-sig').read().splitlines(); A=[l for l in rows if l.startswith('A|')]; C=[l for l in rows if l.startswith('C|')]; F=[l for l in rows if l.startswith('F|')]; CJK=re.compile(r'[\u4e00-\u9fff]'); bad=[l for l in A+C if not l.split('|')[-1] or CJK.search(l.split('|')[-1]) or re.match(r'^(act|cmd)\.', l.split('|')[-1])]; print(f'actions={len(A)} commands={len(C)} failures={len(F)} bad={len(bad)}'); sys.exit(1 if (F or bad or not A) else 0)"
       - name: SmartInput probe (pure functions, no GUI)
         run: |
-          & "$env:RUNNER_TEMP\ahk\AutoHotkey64.exe" /ErrorStdOut tools/smoke_si.ahk
+          . ./tools/Invoke-Ahk.ps1
+          Invoke-Ahk tools/smoke_si.ahk
           if ($LASTEXITCODE -ne 0) { exit 1 }
       - name: Command/Context/Plugin/Workspace/Gesture/Audit probes
         run: |
+          . ./tools/Invoke-Ahk.ps1
           foreach ($p in @("smoke_command", "smoke_context", "smoke_plugin", "smoke_workspace", "smoke_gesture", "smoke_audit_fixes")) {
-            & "$env:RUNNER_TEMP\ahk\AutoHotkey64.exe" /ErrorStdOut "tools/$p.ahk"
+            Invoke-Ahk "tools/$p.ahk"
             if ($LASTEXITCODE -ne 0) { Write-Host "$p FAILED"; exit 1 }
           }
       - name: Dispatch invariant probes (no global hooks except [global])
         run: |
+          . ./tools/Invoke-Ahk.ps1
           foreach ($p in @("probe_nohook", "probe_global_hook", "probe_terminal", "probe_vim_hotkeys", "probe_gesture_state")) {
-            & "$env:RUNNER_TEMP\ahk\AutoHotkey64.exe" /ErrorStdOut "tools/$p.ahk"
+            Invoke-Ahk "tools/$p.ahk"
             if ($LASTEXITCODE -ne 0) { Write-Host "$p FAILED"; exit 1 }
           }
       - name: Gesture store/unified/fix/ui probes + 50-entry negative corpus
         run: |
+          . ./tools/Invoke-Ahk.ps1
           foreach ($p in @("probe_gesture_store", "probe_gesture_unified", "probe_gesture_fix", "probe_gesture_ui", "probe_gesture_ui_geometry")) {
-            & "$env:RUNNER_TEMP\ahk\AutoHotkey64.exe" /ErrorStdOut "tools/$p.ahk"
+            Invoke-Ahk "tools/$p.ahk"
             if ($LASTEXITCODE -ne 0) { Write-Host "$p FAILED"; exit 1 }
           }
       - name: Gesture benchmark (accuracy + P95<=50ms gate, warn 30-50ms)
         run: |
-          & "$env:RUNNER_TEMP\ahk\AutoHotkey64.exe" /ErrorStdOut tools/benchmark_gesture.ahk
+          . ./tools/Invoke-Ahk.ps1
+          Invoke-Ahk tools/benchmark_gesture.ahk
           if ($LASTEXITCODE -ne 0) { exit 1 }
           if (-not (Test-Path benchmark_out.txt)) { Write-Host "missing benchmark_out.txt"; exit 1 }
           if (-not (Test-Path tools/benchmark_report.txt)) { Write-Host "missing tools/benchmark_report.txt"; exit 1 }
@@ -97,10 +108,13 @@ jobs:
           Write-Host "config-service-gate-ok"
       - name: Probe include-order + worktree baseline (P0-1 gate)
         run: |
-          & "$env:RUNNER_TEMP\ahk\AutoHotkey64.exe" /ErrorStdOut tools/probe_include_order.ahk
+          . ./tools/Invoke-Ahk.ps1
+          Remove-Item probe_include_order.out.txt -ErrorAction SilentlyContinue
+          Invoke-Ahk tools/probe_include_order.ahk
           if ($LASTEXITCODE -ne 0) { exit 1 }
-          if ((Get-Content probe_include_order.out.txt -Raw).Trim() -ne "include-order-ok") { exit 1 }
+          $order = Get-AhkMarker probe_include_order.out.txt
+          if ($order -ne "include-order-ok") { Write-Host "include-order marker=[$order]"; exit 1 }
           foreach ($p in @("probe_input_safety", "probe_action_protocol", "probe_plugin_v2", "probe_config_txn", "probe_search_index", "probe_window_index", "probe_observability", "probe_desktop_matrix", "probe_fallback_url", "probe_command_alias", "probe_alias_wire", "probe_dotted_action", "probe_fallback_eq", "probe_dead_refs", "probe_ini_roundtrip", "probe_dialog_input", "probe_prefix_passthrough", "probe_keycodec", "probe_vim_modes", "probe_input_guards", "probe_logtrace", "probe_cross_layer", "probe_search_perf", "probe_startup_marks", "probe_tcdialog", "probe_rank_cap", "probe_tc_singletruth", "probe_vimcfg_tc", "probe_config_scope", "probe_nav_display", "probe_si_nav", "probe_startup_guards", "probe_statsball_lock", "probe_statsball_fullscreen")) {
-            & "$env:RUNNER_TEMP\ahk\AutoHotkey64.exe" /ErrorStdOut "tools/$p.ahk"
+            Invoke-Ahk "tools/$p.ahk"
             if ($LASTEXITCODE -ne 0) { Write-Host "$p FAILED"; exit 1 }
           }
